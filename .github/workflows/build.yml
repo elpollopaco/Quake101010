@@ -68,9 +68,23 @@ jobs:
               if (on) { FILE *h = fopen(path, "w"); if (h) fclose(h); }
               else remove(path);
           }
+          #include <unistd.h>
+          static void Run_Flag(void)
+          {
+              static int forced = 0, last = -1;
+              const char *run = getenv("QUAKE_RUNFLAG"), *always = getenv("QUAKE_ALWFLAG");
+              int alw = cl_forwardspeed.value > 200;
+              if (!run || !always) return;
+              if (!alw && access(run, F_OK) == 0) { in_speed.state |= 1; forced = 1; }
+              else if (forced) { in_speed.state &= ~1; forced = 0; }
+              if (alw == last) return;
+              last = alw;
+              if (alw) { FILE *h = fopen(always, "w"); if (h) fclose(h); }
+              else remove(always);
+          }
           """
           s, n = re.subn(r'^(void\s+VID_Update\s*\(vrect_t\s*\*\s*rects\)\s*\{)',
-                         lambda m: helper + '\n' + m.group(1) + '\n    MP_Flag();', s, flags=re.M)
+                         lambda m: helper + '\n' + m.group(1) + '\n    MP_Flag();\n    Run_Flag();', s, flags=re.M)
           assert n == 1, 'No se pudo parchear el chat'
           open(f, 'w', encoding='latin-1').write(s)
           PY
@@ -296,7 +310,12 @@ jobs:
               W = (H * Math.max(m.widthPixels, m.heightPixels) / Math.min(m.widthPixels, m.heightPixels)) & ~7;
               File flag = new File(getFilesDir(), "mp.flag");
               flag.delete();
-              try { android.system.Os.setenv("QUAKE_MPFLAG", flag.getAbsolutePath(), true); } catch (Exception e) {}
+              new File(getFilesDir(), "alw.flag").delete();
+              try {
+                android.system.Os.setenv("QUAKE_MPFLAG", flag.getAbsolutePath(), true);
+                android.system.Os.setenv("QUAKE_RUNFLAG", new File(getFilesDir(), "run.flag").getAbsolutePath(), true);
+                android.system.Os.setenv("QUAKE_ALWFLAG", new File(getFilesDir(), "alw.flag").getAbsolutePath(), true);
+              } catch (Exception e) {}
               super.onCreate(b);
               if (android.os.Build.VERSION.SDK_INT >= 28) {
                 WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -317,13 +336,13 @@ jobs:
             @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideBars(); }
 
             static class Pad extends View {
-              final String[] name = {"FUEGO","SALTO","ARMA","ESC","▲","▼","OK","SÍ","","⚙","◀","▶","ABC","CHAT"};
+              final String[] name = {"FUEGO","SALTO","ARMA","ESC","▲","▼","OK","SÍ","","⚙","◀","▶","ABC","CHAT","CAMINA"};
               final int[] code = {KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_SLASH, KeyEvent.KEYCODE_ESCAPE,
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_Y, 0, 0, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, 0, 0};
-              final float[][] def = {{.88f,.68f},{.75f,.84f},{.91f,.44f},{.06f,.1f},{.62f,.1f},{.70f,.1f},{.78f,.1f},{.86f,.1f},{.15f,.72f},{.18f,.1f},{.70f,.28f},{.78f,.28f},{.27f,.1f},{.36f,.1f}};
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_Y, 0, 0, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, 0, 0, 0};
+              final float[][] def = {{.88f,.68f},{.75f,.84f},{.91f,.44f},{.06f,.1f},{.62f,.1f},{.70f,.1f},{.78f,.1f},{.86f,.1f},{.15f,.72f},{.18f,.1f},{.70f,.28f},{.78f,.28f},{.27f,.1f},{.36f,.1f},{.75f,.58f}};
               final String[] tools = {"TAMAÑO −","TAMAÑO +","OPACIDAD −","OPACIDAD +","REINICIAR","LISTO"};
               static final int STICK = 8, GEAR = 9;
-              final float[] x = new float[14], y = new float[14], sz = new float[14];
+              final float[] x = new float[15], y = new float[15], sz = new float[15];
               float alpha, kx, ky;
               boolean edit; int sel = -1, drag = -1, movePtr = -1;
               final boolean[] held = new boolean[4];
@@ -333,18 +352,25 @@ jobs:
               final Paint p = new Paint(1);
               final android.content.SharedPreferences sp;
 
-              boolean mp, chat;
+              boolean mp, chat, run, always;
+                void setRun(boolean on) {
+                  run = on; sp.edit().putBoolean("run", on).apply();
+                  File f = new File(getContext().getFilesDir(), "run.flag");
+                  if (on) try { f.createNewFile(); } catch (IOException e) {} else f.delete();
+                }
                 final File flag;
                 final Runnable poll = new Runnable() {
                   @Override public void run() {
                     boolean on = flag.exists();
+                    boolean alw = new File(getContext().getFilesDir(), "alw.flag").exists();
+                    if (alw != always) { always = alw; invalidate(); }
                     if (on != mp) { mp = on; if (!on && chat) { chat = false; kb = false; } invalidate(); }
                     postDelayed(this, 500);
                   }
                 };
-                boolean hidden(int i) { return i == 13 && !mp && !edit; }
+                boolean hidden(int i) { return !edit && ((i == 13 && !mp) || (i == 14 && always)); }
                 Pad(android.content.Context c) {
-                  super(c); sp = c.getSharedPreferences("pad", 0); flag = new File(c.getFilesDir(), "mp.flag"); load(); post(poll);
+                  super(c); sp = c.getSharedPreferences("pad", 0); flag = new File(c.getFilesDir(), "mp.flag"); load(); setRun(sp.getBoolean("run", false)); post(poll);
                 }
               void load() {
                 alpha = sp.getFloat("alpha", .7f);
@@ -416,8 +442,9 @@ jobs:
                 int w = getWidth(), h = getHeight();
                 for (int i = 0; i < name.length; i++) {
                   if (hidden(i)) continue;
+                    if (i == 14) name[i] = run ? "CORRE" : "CAMINA";
                     float cx = x[i] * w, cy = y[i] * h;
-                  circle(c, cx, cy, rad(i), (edit && i == sel) || (i != STICK && code[i] != 0 && owner.indexOfValue(code[i]) >= 0) ? 0xFFE0701F : 0xFF6B4526);
+                  circle(c, cx, cy, rad(i), i == 14 && !edit ? (run ? 0xFFE0701F : 0xFF6B4526) : (edit && i == sel) || (i != STICK && code[i] != 0 && owner.indexOfValue(code[i]) >= 0) ? 0xFFE0701F : 0xFF6B4526));
                   label(c, name[i], cx, cy, rad(i) * .45f, (int) (alpha * 255));
                 }
                 circle(c, x[STICK] * w + kx, y[STICK] * h + ky, rad(STICK) * .4f, 0xFFE8C9A0);
@@ -479,6 +506,7 @@ jobs:
                   for (int i = 0; i < name.length; i++) if (i != STICK && !hidden(i) && dist(i, px, py) < rad(i) * 1.15f) hit = i;
                   if (hit == GEAR) { releaseAll(); kb = false; edit = true; }
                   else if (hit == 12) { releaseAll(); if (chat) send(KeyEvent.KEYCODE_ESCAPE); chat = false; kb = !kb; }
+                  else if (hit == 14) { if (!always) setRun(!run); }
                   else if (hit == 13) { releaseAll(); if (!chat) { send(KeyEvent.KEYCODE_T); chat = true; kb = true; } }
                   else if (hit >= 0) {
                     if (hit == 3 && chat) { chat = false; kb = false; }
