@@ -132,7 +132,24 @@ jobs:
                 i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true); startActivityForResult(i, 1);
               });
               play.setOnClickListener(v -> startActivity(new Intent(this, Game.class)));
-              l.addView(title); l.addView(status); l.addView(pick); l.addView(play); setContentView(l); refresh();
+              Button log = button("VER ERROR"); log.setOnClickListener(v -> showLog());
+              l.addView(title); l.addView(status); l.addView(pick); l.addView(play); l.addView(log); setContentView(l); refresh();
+            }
+            void showLog() {
+              StringBuilder s = new StringBuilder("== MOTOR ==\n");
+              try (BufferedReader r = new BufferedReader(new FileReader(new File(getFilesDir(), "engine.log")))) {
+                String line; while ((line = r.readLine()) != null) s.append(line).append('\n');
+              } catch (IOException e) { s.append("(sin registro)\n"); }
+              s.append("== LOGCAT ==\n");
+              try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                  Runtime.getRuntime().exec("logcat -d -t 150 *:W SDL:V").getInputStream()))) {
+                String line; while ((line = r.readLine()) != null) s.append(line).append('\n');
+              } catch (IOException e) { s.append(e.getMessage()); }
+              TextView t = new TextView(this); t.setText(s); t.setTextSize(10); t.setTextIsSelectable(true);
+              ScrollView sv = new ScrollView(this); sv.addView(t);
+              new android.app.AlertDialog.Builder(this).setView(sv).setNegativeButton("Cerrar", null)
+                .setPositiveButton("Copiar", (d, w) -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                  .setPrimaryClip(ClipData.newPlainText("quake", s))).show();
             }
             void refresh() {
               boolean p0 = new File(id1(), "pak0.pak").exists(), p1 = new File(id1(), "pak1.pak").exists();
@@ -190,6 +207,13 @@ jobs:
             }
             @Override protected void onCreate(Bundle b) {
               try (FileWriter w = new FileWriter(new File(getFilesDir(), "id1/autoexec.cfg"))) { w.write(CFG); } catch (IOException e) {}
+              try {
+                FileOutputStream out = new FileOutputStream(new File(getFilesDir(), "engine.log"));
+                android.system.Os.dup2(out.getFD(), 1);
+                android.system.Os.dup2(out.getFD(), 2);
+              } catch (Exception e) {}
+              Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
+              Thread.setDefaultUncaughtExceptionHandler((th, ex) -> { ex.printStackTrace(); android.util.Log.e("SDL", "crash", ex); old.uncaughtException(th, ex); });
               super.onCreate(b);
               if (mLayout != null) mLayout.addView(new Pad(this), new ViewGroup.LayoutParams(-1, -1));
             }
