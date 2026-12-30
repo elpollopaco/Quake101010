@@ -197,13 +197,13 @@ jobs:
 
           public class Game extends SDLActivity {
             // CONFIGURACIÓN
-            static final String WIDTH = "640", HEIGHT = "360";
+            static final int H = 360; static int W = 640;
             static final float SENS = 1.6f;
-            static final String CFG = "bind w +forward\nbind s +back\nbind a +moveleft\nbind d +moveright\n+mlook\n_windowed_mouse 1\n";
+            static final String CFG = "bind w +forward\nbind s +back\nbind a +moveleft\nbind d +moveright\n+mlook\n_windowed_mouse 1\ngamma 0.7\n";
 
             @Override protected String[] getLibraries() { return new String[]{"SDL2", "main"}; }
             @Override protected String[] getArguments() {
-              return new String[]{"-basedir", getFilesDir().getAbsolutePath(), "-window", "-width", WIDTH, "-height", HEIGHT};
+              return new String[]{"-basedir", getFilesDir().getAbsolutePath(), "-window", "-width", String.valueOf(W), "-height", String.valueOf(H)};
             }
             @Override protected void onCreate(Bundle b) {
               try (FileWriter w = new FileWriter(new File(getFilesDir(), "id1/autoexec.cfg"))) { w.write(CFG); } catch (IOException e) {}
@@ -214,17 +214,34 @@ jobs:
               } catch (Exception e) {}
               Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
               Thread.setDefaultUncaughtExceptionHandler((th, ex) -> { ex.printStackTrace(); android.util.Log.e("SDL", "crash", ex); old.uncaughtException(th, ex); });
+              android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+              getWindowManager().getDefaultDisplay().getRealMetrics(m);
+              W = (H * Math.max(m.widthPixels, m.heightPixels) / Math.min(m.widthPixels, m.heightPixels)) & ~7;
               super.onCreate(b);
+              if (mSurface != null) mSurface.getHolder().setFixedSize(W, H);
+              if (android.os.Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.layoutInDisplayCutoutMode = 1; getWindow().setAttributes(lp);
+              }
+              getWindow().getDecorView().setOnSystemUiVisibilityChangeListener(v -> hideBars());
               if (mLayout != null) mLayout.addView(new Pad(this), new ViewGroup.LayoutParams(-1, -1));
             }
+
+            void hideBars() {
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+              getWindow().getDecorView().postDelayed(() -> getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION), 300);
+            }
+            @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideBars(); }
 
             static class Pad extends View {
               // nombre, x, y (fracción de pantalla), tecla
               final Object[][] keys = {
                 {"FUEGO", .88f, .68f, KeyEvent.KEYCODE_CTRL_LEFT}, {"SALTO", .75f, .84f, KeyEvent.KEYCODE_SPACE},
                 {"ARMA", .91f, .44f, KeyEvent.KEYCODE_SLASH}, {"ESC", .06f, .1f, KeyEvent.KEYCODE_ESCAPE},
-                {"▲", .36f, .1f, KeyEvent.KEYCODE_DPAD_UP}, {"▼", .46f, .1f, KeyEvent.KEYCODE_DPAD_DOWN},
-                {"OK", .56f, .1f, KeyEvent.KEYCODE_ENTER}, {"SÍ", .66f, .1f, KeyEvent.KEYCODE_Y}};
+                {"▲", .70f, .1f, KeyEvent.KEYCODE_DPAD_UP}, {"▼", .78f, .1f, KeyEvent.KEYCODE_DPAD_DOWN},
+                {"OK", .86f, .1f, KeyEvent.KEYCODE_ENTER}, {"SÍ", .94f, .1f, KeyEvent.KEYCODE_Y}};
               final int[] move = {KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_D};
               final boolean[] held = new boolean[4];
               final android.util.SparseIntArray owner = new android.util.SparseIntArray();
