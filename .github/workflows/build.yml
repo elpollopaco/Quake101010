@@ -203,7 +203,7 @@ jobs:
 
             @Override protected String[] getLibraries() { return new String[]{"SDL2", "main"}; }
             @Override protected String[] getArguments() {
-              return new String[]{"-basedir", getFilesDir().getAbsolutePath(), "-width", WIDTH, "-height", HEIGHT, "-fullscreen"};
+              return new String[]{"-basedir", getFilesDir().getAbsolutePath(), "-window", "-width", WIDTH, "-height", HEIGHT};
             }
             @Override protected void onCreate(Bundle b) {
               try (FileWriter w = new FileWriter(new File(getFilesDir(), "id1/autoexec.cfg"))) { w.write(CFG); } catch (IOException e) {}
