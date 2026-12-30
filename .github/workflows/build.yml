@@ -1,0 +1,254 @@
+name: Quake Android
+on: [push, workflow_dispatch]
+
+env:
+  SDL_VER: "2.30.9"
+  TYR_VER: "0.71"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.7" }
+
+      - name: Fuentes
+        run: |
+          curl -fL https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VER/SDL2-$SDL_VER.tar.gz | tar xz
+          curl -fL https://disenchant.net/files/engine/tyrquake-$TYR_VER.tar.gz | tar xz
+
+      - name: Compilar SDL2 y TyrQuake (arm64)
+        run: |
+          NDK=$ANDROID_NDK_LATEST_HOME
+          cmake -S SDL2-$SDL_VER -B sdlb -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=Release
+          cmake --build sdlb -j4
+          JNI=$PWD/app/src/main/jniLibs/arm64-v8a
+          mkdir -p $JNI tools
+          cp sdlb/libSDL2.so $JNI/
+          CLANG=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+
+          cat > tools/cc <<EOF
+          #!/bin/bash
+          args=(); obj=0; comp=0
+          for a in "\$@"; do
+            case "\$a" in
+              -lpthread|-lrt) continue;;
+              -c|-E|-S|-MM) comp=1;;
+              *.o) obj=1;;
+            esac
+            args+=("\$a")
+          done
+          if [ \$obj = 1 ] && [ \$comp = 0 ]; then args+=(-shared -L$JNI -lSDL2 -llog -lm); fi
+          exec $CLANG -fPIC -Dmain=SDL_main -Wno-error -Wno-implicit-function-declaration "\${args[@]}"
+          EOF
+          chmod +x tools/cc
+
+          SDLINC=$PWD/SDL2-$SDL_VER/include
+          make -C tyrquake-$TYR_VER bin/tyr-quake -j4 V=1 CC=$PWD/tools/cc STRIP= \
+            DEBUG=N OPTIMIZED_CFLAGS=Y USE_X86_ASM=N USE_SDL=Y \
+            VID_TARGET=sdl IN_TARGET=sdl SND_TARGET=sdl CD_TARGET=null \
+            SDL_CFLAGS="-I$SDLINC" SDL_LFLAGS="-L$JNI -lSDL2"
+          cp tyrquake-$TYR_VER/bin/tyr-quake $JNI/libmain.so
+
+      - name: App Android
+        run: |
+          J=app/src/main/java
+          P=$J/org/poco/quake
+          mkdir -p $P app/src/main/res/drawable
+          cp -r SDL2-$SDL_VER/android-project/app/src/main/java/org/libsdl $J/org/
+
+          if [ -f icon.png ]; then cp icon.png app/src/main/res/drawable/icon.png; else
+          cat > app/src/main/res/drawable/icon.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#1b120b" android:pathData="M0,0h108v108h-108z"/>
+            <path android:strokeColor="#b5651d" android:strokeWidth="9" android:pathData="M30,32C-2,86 110,86 78,32M54,28L54,96"/>
+          </vector>
+          EOF
+          fi
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'org.poco.quake'
+            compileSdk 34
+            defaultConfig { applicationId 'org.poco.quake'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-feature android:glEsVersion="0x00020000"/>
+            <application android:label="Quake" android:icon="@drawable/icon" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+              <activity android:name=".Launcher" android:exported="true" android:screenOrientation="sensorLandscape">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+              <activity android:name=".Game" android:process=":game" android:screenOrientation="sensorLandscape"
+                android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|uiMode"/>
+            </application>
+          </manifest>
+          EOF
+
+          cat > $P/Launcher.java <<'EOF'
+          package org.poco.quake;
+          import android.app.Activity;
+          import android.content.*;
+          import android.graphics.*;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.view.*;
+          import android.widget.*;
+          import java.io.*;
+
+          public class Launcher extends Activity {
+            TextView status; Button play;
+            File id1() { File d = new File(getFilesDir(), "id1"); d.mkdirs(); return d; }
+            TextView text(String s, int size, int color) {
+              TextView t = new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color);
+              t.setGravity(Gravity.CENTER); t.setTypeface(Typeface.SERIF, Typeface.BOLD); return t;
+            }
+            Button button(String s) {
+              Button b = new Button(this); b.setText(s); b.setTextColor(0xFFE8C9A0); b.setTypeface(Typeface.SERIF, Typeface.BOLD);
+              GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF6B3A17, 0xFF2A170A});
+              g.setStroke(4, 0xFFB5651D); b.setBackground(g); return b;
+            }
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              LinearLayout l = new LinearLayout(this); l.setOrientation(1); l.setGravity(Gravity.CENTER); l.setPadding(60, 20, 60, 20);
+              l.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF2B1D10, 0xFF050302}));
+              TextView title = text("Q U A K E", 46, 0xFFB5651D); title.setShadowLayer(8, 4, 4, Color.BLACK);
+              status = text("", 15, 0xFFA8977F);
+              Button pick = button("CARGAR ARCHIVOS PAK"); play = button("ENTRAR AL PORTAL");
+              pick.setOnClickListener(v -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+                i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true); startActivityForResult(i, 1);
+              });
+              play.setOnClickListener(v -> startActivity(new Intent(this, Game.class)));
+              l.addView(title); l.addView(status); l.addView(pick); l.addView(play); setContentView(l); refresh();
+            }
+            void refresh() {
+              boolean p0 = new File(id1(), "pak0.pak").exists(), p1 = new File(id1(), "pak1.pak").exists();
+              status.setText("pak0.pak: " + (p0 ? "listo" : "falta") + "   |   pak1.pak: " + (p1 ? "listo" : "opcional (juego completo)"));
+              play.setEnabled(p0); play.setAlpha(p0 ? 1f : 0.4f);
+            }
+            @Override protected void onActivityResult(int rq, int rs, Intent d) {
+              if (rs != RESULT_OK || d == null) return;
+              java.util.List<Uri> uris = new java.util.ArrayList<>();
+              if (d.getClipData() != null) for (int i = 0; i < d.getClipData().getItemCount(); i++) uris.add(d.getClipData().getItemAt(i).getUri());
+              else uris.add(d.getData());
+              status.setText("Copiando...");
+              new Thread(() -> {
+                String error = null;
+                for (Uri u : uris) try {
+                  String name = "";
+                  try (android.database.Cursor c = getContentResolver().query(u, null, null, null, null)) {
+                    if (c.moveToFirst()) name = c.getString(c.getColumnIndexOrThrow("_display_name")).toLowerCase();
+                  }
+                  if (!name.matches("pak[0-9]\\.pak")) throw new IOException("Nombre no válido: " + name);
+                  File tmp = new File(id1(), name + ".tmp");
+                  try (InputStream in = getContentResolver().openInputStream(u); OutputStream out = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[65536]; int n; boolean first = true;
+                    while ((n = in.read(buf)) > 0) {
+                      if (first && !new String(buf, 0, Math.min(n, 4)).equals("PACK")) throw new IOException(name + " no es un PAK de Quake");
+                      first = false; out.write(buf, 0, n);
+                    }
+                  }
+                  tmp.renameTo(new File(id1(), name));
+                } catch (Exception e) { error = e.getMessage(); }
+                final String err = error;
+                runOnUiThread(() -> { refresh(); if (err != null) Toast.makeText(this, err, 1).show(); });
+              }).start();
+            }
+          }
+          EOF
+
+          cat > $P/Game.java <<'EOF'
+          package org.poco.quake;
+          import android.graphics.*;
+          import android.os.Bundle;
+          import android.view.*;
+          import org.libsdl.app.SDLActivity;
+          import java.io.*;
+
+          public class Game extends SDLActivity {
+            // CONFIGURACIÓN
+            static final String WIDTH = "640", HEIGHT = "360";
+            static final float SENS = 1.6f;
+            static final String CFG = "bind w +forward\nbind s +back\nbind a +moveleft\nbind d +moveright\n+mlook\n_windowed_mouse 1\n";
+
+            @Override protected String[] getLibraries() { return new String[]{"SDL2", "main"}; }
+            @Override protected String[] getArguments() {
+              return new String[]{"-basedir", getFilesDir().getAbsolutePath(), "-width", WIDTH, "-height", HEIGHT, "-fullscreen"};
+            }
+            @Override protected void onCreate(Bundle b) {
+              try (FileWriter w = new FileWriter(new File(getFilesDir(), "id1/autoexec.cfg"))) { w.write(CFG); } catch (IOException e) {}
+              super.onCreate(b);
+              if (mLayout != null) mLayout.addView(new Pad(this), new ViewGroup.LayoutParams(-1, -1));
+            }
+
+            static class Pad extends View {
+              // nombre, x, y (fracción de pantalla), tecla
+              final Object[][] keys = {
+                {"FUEGO", .88f, .68f, KeyEvent.KEYCODE_CTRL_LEFT}, {"SALTO", .75f, .84f, KeyEvent.KEYCODE_SPACE},
+                {"ARMA", .91f, .44f, KeyEvent.KEYCODE_SLASH}, {"ESC", .06f, .1f, KeyEvent.KEYCODE_ESCAPE},
+                {"▲", .36f, .1f, KeyEvent.KEYCODE_DPAD_UP}, {"▼", .46f, .1f, KeyEvent.KEYCODE_DPAD_DOWN},
+                {"OK", .56f, .1f, KeyEvent.KEYCODE_ENTER}, {"SÍ", .66f, .1f, KeyEvent.KEYCODE_Y}};
+              final int[] move = {KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_D};
+              final boolean[] held = new boolean[4];
+              final android.util.SparseIntArray owner = new android.util.SparseIntArray();
+              final Paint p = new Paint(1);
+              int movePtr = -1, lookPtr = -1; float mx, my, lx, ly;
+              Pad(android.content.Context c) { super(c); }
+              float r() { return getHeight() * .08f; }
+              @Override protected void onDraw(Canvas c) {
+                p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD)); p.setTextSize(r() * .5f);
+                for (Object[] k : keys) {
+                  float x = (float) k[1] * getWidth(), y = (float) k[2] * getHeight();
+                  p.setColor(0x663A2210); c.drawCircle(x, y, r(), p);
+                  p.setColor(0xCCE8C9A0); c.drawText((String) k[0], x, y + r() * .18f, p);
+                }
+                p.setColor(0x44B5651D); c.drawCircle(getWidth() * .15f, getHeight() * .72f, r() * 2, p);
+              }
+              void setMove(int i, boolean on) {
+                if (held[i] == on) return; held[i] = on;
+                if (on) SDLActivity.onNativeKeyDown(move[i]); else SDLActivity.onNativeKeyUp(move[i]);
+              }
+              @Override public boolean onTouchEvent(MotionEvent e) {
+                int a = e.getActionMasked(), idx = e.getActionIndex(), id = e.getPointerId(idx);
+                if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
+                  float x = e.getX(idx), y = e.getY(idx);
+                  for (Object[] k : keys)
+                    if (Math.hypot(x - (float) k[1] * getWidth(), y - (float) k[2] * getHeight()) < r() * 1.2f) {
+                      owner.put(id, (int) k[3]); SDLActivity.onNativeKeyDown((int) k[3]); return true;
+                    }
+                  if (x < getWidth() * .4f) { movePtr = id; mx = x; my = y; } else { lookPtr = id; lx = x; ly = y; }
+                } else if (a == MotionEvent.ACTION_MOVE) {
+                  for (int i = 0; i < e.getPointerCount(); i++) {
+                    int q = e.getPointerId(i); float x = e.getX(i), y = e.getY(i), t = r() * .5f;
+                    if (q == movePtr) { setMove(0, y - my < -t); setMove(1, y - my > t); setMove(2, x - mx < -t); setMove(3, x - mx > t); }
+                    else if (q == lookPtr) { SDLActivity.onNativeMouse(0, 2, (x - lx) * SENS, (y - ly) * SENS, true); lx = x; ly = y; }
+                  }
+                } else {
+                  boolean all = a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL;
+                  int code = owner.get(id, -1);
+                  if (code >= 0) { SDLActivity.onNativeKeyUp(code); owner.delete(id); }
+                  if (all || id == movePtr) { movePtr = -1; for (int i = 0; i < 4; i++) setMove(i, false); }
+                  if (all || id == lookPtr) lookPtr = -1;
+                }
+                return true;
+              }
+            }
+          }
+          EOF
+          gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with: { name: Quake-APK, path: app/build/outputs/apk/debug/*.apk }
