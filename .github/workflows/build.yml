@@ -15,6 +15,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.7" }
 
+      - uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: quake-keystore }
+
       - name: Fuentes
         run: |
           curl -fL https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VER/SDL2-$SDL_VER.tar.gz | tar xz
@@ -239,55 +242,119 @@ jobs:
             @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideBars(); }
 
             static class Pad extends View {
-              // nombre, x, y (fracción de pantalla), tecla
-              final Object[][] keys = {
-                {"FUEGO", .88f, .68f, KeyEvent.KEYCODE_CTRL_LEFT}, {"SALTO", .75f, .84f, KeyEvent.KEYCODE_SPACE},
-                {"ARMA", .91f, .44f, KeyEvent.KEYCODE_SLASH}, {"ESC", .06f, .1f, KeyEvent.KEYCODE_ESCAPE},
-                {"▲", .62f, .1f, KeyEvent.KEYCODE_DPAD_UP}, {"▼", .70f, .1f, KeyEvent.KEYCODE_DPAD_DOWN},
-                {"OK", .78f, .1f, KeyEvent.KEYCODE_ENTER}, {"SÍ", .86f, .1f, KeyEvent.KEYCODE_Y}};
-              final int[] move = {KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_D};
+              final String[] name = {"FUEGO","SALTO","ARMA","ESC","▲","▼","OK","SÍ","","⚙"};
+              final int[] code = {KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_SLASH, KeyEvent.KEYCODE_ESCAPE,
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_Y, 0, 0};
+              final float[][] def = {{.88f,.68f},{.75f,.84f},{.91f,.44f},{.06f,.1f},{.62f,.1f},{.70f,.1f},{.78f,.1f},{.86f,.1f},{.15f,.72f},{.18f,.1f}};
+              final String[] tools = {"TAMAÑO −","TAMAÑO +","OPACIDAD −","OPACIDAD +","REINICIAR","LISTO"};
+              static final int STICK = 8, GEAR = 9;
+              final float[] x = new float[10], y = new float[10], sz = new float[10];
+              float alpha, kx, ky;
+              boolean edit; int sel = -1, drag = -1, movePtr = -1;
               final boolean[] held = new boolean[4];
+              final int[] move = {KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_D};
               final android.util.SparseIntArray owner = new android.util.SparseIntArray();
+              final android.util.SparseArray<float[]> look = new android.util.SparseArray<>();
               final Paint p = new Paint(1);
-              int movePtr = -1, lookPtr = -1; float mx, my, lx, ly;
-              Pad(android.content.Context c) { super(c); }
-              float r() { return getHeight() * .08f; }
-              @Override protected void onDraw(Canvas c) {
-                p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD)); p.setTextSize(r() * .5f);
-                for (Object[] k : keys) {
-                  float x = (float) k[1] * getWidth(), y = (float) k[2] * getHeight();
-                  p.setColor(0x663A2210); c.drawCircle(x, y, r(), p);
-                  p.setColor(0xCCE8C9A0); c.drawText((String) k[0], x, y + r() * .18f, p);
+              final android.content.SharedPreferences sp;
+
+              Pad(android.content.Context c) { super(c); sp = c.getSharedPreferences("pad", 0); load(); }
+              void load() {
+                alpha = sp.getFloat("alpha", .7f);
+                for (int i = 0; i < 10; i++) {
+                  x[i] = sp.getFloat("x" + i, def[i][0]); y[i] = sp.getFloat("y" + i, def[i][1]); sz[i] = sp.getFloat("s" + i, 1f);
                 }
-                p.setColor(0x44B5651D); c.drawCircle(getWidth() * .15f, getHeight() * .72f, r() * 2, p);
+              }
+              void save() {
+                android.content.SharedPreferences.Editor e = sp.edit().putFloat("alpha", alpha);
+                for (int i = 0; i < 10; i++) e.putFloat("x" + i, x[i]).putFloat("y" + i, y[i]).putFloat("s" + i, sz[i]);
+                e.apply();
+              }
+              float rad(int i) { return getHeight() * .08f * sz[i] * (i == STICK ? 2 : 1); }
+              float dist(int i, float px, float py) { return (float) Math.hypot(px - x[i] * getWidth(), py - y[i] * getHeight()); }
+              void circle(Canvas c, float cx, float cy, float r, int color) { p.setColor(color); p.setAlpha((int) (alpha * 160)); c.drawCircle(cx, cy, r, p); }
+              void label(Canvas c, String s, float cx, float cy, float size, int a) {
+                p.setColor(0xFFE8C9A0); p.setAlpha(a); p.setTextSize(size); c.drawText(s, cx, cy + size * .35f, p);
+              }
+              @Override protected void onDraw(Canvas c) {
+                p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+                int w = getWidth(), h = getHeight();
+                for (int i = 0; i < 10; i++) {
+                  float cx = x[i] * w, cy = y[i] * h;
+                  circle(c, cx, cy, rad(i), edit && i == sel ? 0xFFE0701F : 0xFF5A3418);
+                  label(c, name[i], cx, cy, rad(i) * .45f, (int) (alpha * 255));
+                }
+                circle(c, x[STICK] * w + kx, y[STICK] * h + ky, rad(STICK) * .4f, 0xFFE8C9A0);
+                if (!edit) return;
+                for (int i = 0; i < tools.length; i++) {
+                  float cx = w * (.2f + .12f * i);
+                  p.setColor(0xEE2A170A); c.drawRect(cx - w * .055f, h * .43f, cx + w * .055f, h * .57f, p);
+                  label(c, tools[i], cx, h * .5f, h * .033f, 255);
+                }
+                label(c, "Arrastra un control. Sin selección, el tamaño cambia en todos.", w * .5f, h * .63f, h * .035f, 255);
               }
               void setMove(int i, boolean on) {
                 if (held[i] == on) return; held[i] = on;
                 if (on) SDLActivity.onNativeKeyDown(move[i]); else SDLActivity.onNativeKeyUp(move[i]);
               }
+              void stick(float px, float py) {
+                float dx = px - x[STICK] * getWidth(), dy = py - y[STICK] * getHeight(), max = rad(STICK) * .6f;
+                float d = (float) Math.hypot(dx, dy), k = d > max ? max / d : 1, t = max * .35f;
+                kx = dx * k; ky = dy * k;
+                setMove(0, ky < -t); setMove(1, ky > t); setMove(2, kx < -t); setMove(3, kx > t);
+              }
+              void resetStick() { movePtr = -1; kx = ky = 0; for (int i = 0; i < 4; i++) setMove(i, false); }
+              void release(int id) {
+                int k = owner.get(id, -1);
+                if (k >= 0) { SDLActivity.onNativeKeyUp(k); owner.delete(id); }
+                look.remove(id);
+                if (id == movePtr) resetStick();
+              }
+              void releaseAll() {
+                for (int i = owner.size() - 1; i >= 0; i--) release(owner.keyAt(i));
+                look.clear(); resetStick();
+              }
+              void editTouch(int a, float px, float py) {
+                int w = getWidth(), h = getHeight();
+                if (a == MotionEvent.ACTION_DOWN) {
+                  drag = -1;
+                  for (int i = 0; i < tools.length; i++)
+                    if (Math.abs(px - w * (.2f + .12f * i)) < w * .055f && Math.abs(py - h * .5f) < h * .07f) {
+                      if (i < 2) for (int j = 0; j < 10; j++) { if (sel < 0 || sel == j) sz[j] = Math.max(.6f, Math.min(2f, sz[j] + (i == 0 ? -.1f : .1f))); }
+                      else if (i < 4) alpha = Math.max(.2f, Math.min(1f, alpha + (i == 2 ? -.1f : .1f)));
+                      else if (i == 4) { sp.edit().clear().apply(); load(); sel = -1; }
+                      else { edit = false; sel = -1; }
+                      save(); return;
+                    }
+                  sel = -1;
+                  for (int i = 0; i < 10; i++) if (dist(i, px, py) < rad(i)) sel = drag = i;
+                } else if (a == MotionEvent.ACTION_MOVE && drag >= 0) {
+                  x[drag] = Math.max(.03f, Math.min(.97f, px / w)); y[drag] = Math.max(.07f, Math.min(.93f, py / h));
+                } else if (a == MotionEvent.ACTION_UP) { drag = -1; save(); }
+              }
               @Override public boolean onTouchEvent(MotionEvent e) {
                 int a = e.getActionMasked(), idx = e.getActionIndex(), id = e.getPointerId(idx);
-                if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
-                  float x = e.getX(idx), y = e.getY(idx);
-                  for (Object[] k : keys)
-                    if (Math.hypot(x - (float) k[1] * getWidth(), y - (float) k[2] * getHeight()) < r() * 1.2f) {
-                      owner.put(id, (int) k[3]); SDLActivity.onNativeKeyDown((int) k[3]); return true;
-                    }
-                  if (x < getWidth() * .4f) { movePtr = id; mx = x; my = y; } else { lookPtr = id; lx = x; ly = y; }
+                float px = e.getX(idx), py = e.getY(idx);
+                if (edit) editTouch(a, e.getX(), e.getY());
+                else if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
+                  int hit = -1;
+                  for (int i = 0; i < 10; i++) if (i != STICK && dist(i, px, py) < rad(i) * 1.15f) hit = i;
+                  if (hit == GEAR) { releaseAll(); edit = true; }
+                  else if (hit >= 0) {
+                    owner.put(id, code[hit]); SDLActivity.onNativeKeyDown(code[hit]);
+                    if (hit < 3) look.put(id, new float[]{px, py});  // mirar mientras se mantiene el botón
+                  } else if (movePtr < 0 && dist(STICK, px, py) < rad(STICK) * 1.4f) { movePtr = id; stick(px, py); }
+                  else look.put(id, new float[]{px, py});
                 } else if (a == MotionEvent.ACTION_MOVE) {
                   for (int i = 0; i < e.getPointerCount(); i++) {
-                    int q = e.getPointerId(i); float x = e.getX(i), y = e.getY(i), t = r() * .5f;
-                    if (q == movePtr) { setMove(0, y - my < -t); setMove(1, y - my > t); setMove(2, x - mx < -t); setMove(3, x - mx > t); }
-                    else if (q == lookPtr) { SDLActivity.onNativeMouse(0, 2, (x - lx) * SENS, (y - ly) * SENS, true); lx = x; ly = y; }
+                    int q = e.getPointerId(i); float mx = e.getX(i), my = e.getY(i);
+                    float[] l = look.get(q);
+                    if (q == movePtr) stick(mx, my);
+                    else if (l != null) { SDLActivity.onNativeMouse(0, 2, (mx - l[0]) * SENS, (my - l[1]) * SENS, true); l[0] = mx; l[1] = my; }
                   }
-                } else {
-                  boolean all = a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL;
-                  int code = owner.get(id, -1);
-                  if (code >= 0) { SDLActivity.onNativeKeyUp(code); owner.delete(id); }
-                  if (all || id == movePtr) { movePtr = -1; for (int i = 0; i < 4; i++) setMove(i, false); }
-                  if (all || id == lookPtr) lookPtr = -1;
-                }
-                return true;
+                } else if (a == MotionEvent.ACTION_CANCEL) releaseAll();
+                else release(id);
+                invalidate(); return true;
               }
             }
           }
