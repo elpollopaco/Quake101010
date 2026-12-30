@@ -51,6 +51,30 @@ jobs:
           chmod +x tools/cc
 
           SDLINC=$PWD/SDL2-$SDL_VER/include
+          # Avisar a la app cuando hay una partida multijugador
+          python3 - <<'PY'
+          import os, re
+          f = 'tyrquake-' + os.environ['TYR_VER'] + '/common/vid_sdl.c'
+          s = open(f, encoding='latin-1').read()
+          helper = """
+          #include <stdio.h>
+          static void MP_Flag(void)
+          {
+              static int last = -1;
+              const char *path = getenv("QUAKE_MPFLAG");
+              int on = cls.state >= ca_connected && !cls.demoplayback && cl.maxclients > 1;
+              if (!path || on == last) return;
+              last = on;
+              if (on) { FILE *h = fopen(path, "w"); if (h) fclose(h); }
+              else remove(path);
+          }
+          """
+          end = list(re.finditer(r'^#include.*\n', s, re.M))[-1].end()
+          s = s[:end] + helper + s[end:]
+          s, n = re.subn(r'(\bVID_Update\s*\(vrect_t\s*\*\s*rects\)\s*\{)', r'\1\n    MP_Flag();', s)
+          assert n == 1, 'No se pudo parchear el chat'
+          open(f, 'w', encoding='latin-1').write(s)
+          PY
           # Estirar la imagen del juego a toda la pantalla
           VID=tyrquake-$TYR_VER/common/vid_sdl.c
           sed -i 's/\(SDL_RenderCopy([^;]*,\)[[:space:]]*&dst_rect)/\1 NULL)/' $VID
@@ -125,16 +149,26 @@ jobs:
               TextView t = new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color);
               t.setGravity(Gravity.CENTER); t.setTypeface(Typeface.SERIF, Typeface.BOLD); return t;
             }
+            GradientDrawable plate(int top, int bottom) {
+              GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{top, bottom});
+              g.setStroke(3, 0xFF8A5A2B); g.setCornerRadius(6); return g;
+            }
             Button button(String s) {
-              Button b = new Button(this); b.setText(s); b.setTextColor(0xFFE8C9A0); b.setTypeface(Typeface.SERIF, Typeface.BOLD);
-              GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF6B3A17, 0xFF2A170A});
-              g.setStroke(4, 0xFFB5651D); b.setBackground(g); return b;
+              Button b = new Button(this); b.setText(s); b.setTextColor(0xFFF0D3A8); b.setTextSize(15);
+              b.setTypeface(Typeface.SERIF, Typeface.BOLD); b.setLetterSpacing(.12f); b.setShadowLayer(3, 2, 2, Color.BLACK);
+              android.graphics.drawable.StateListDrawable d = new android.graphics.drawable.StateListDrawable();
+              d.addState(new int[]{android.R.attr.state_pressed}, plate(0xFFC0601C, 0xFF5A2408));
+              d.addState(new int[]{}, plate(0xFF4A3320, 0xFF1C110A));
+              b.setBackground(d); b.setStateListAnimator(null);
+              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1); lp.setMargins(0, 8, 0, 8); b.setLayoutParams(lp);
+              return b;
             }
             @Override protected void onCreate(Bundle b) {
               super.onCreate(b);
-              LinearLayout l = new LinearLayout(this); l.setOrientation(1); l.setGravity(Gravity.CENTER); l.setPadding(60, 20, 60, 20);
-              l.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFF2B1D10, 0xFF050302}));
-              TextView title = text("Q U A K E", 46, 0xFFB5651D); title.setShadowLayer(8, 4, 4, Color.BLACK);
+              LinearLayout l = new LinearLayout(this); l.setOrientation(1); l.setPadding(20, 10, 20, 10);
+              GradientDrawable bg = new GradientDrawable(); bg.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+              bg.setColors(new int[]{0xFF4A2A14, 0xFF1A0F08, 0xFF050302}); bg.setGradientRadius(getResources().getDisplayMetrics().widthPixels * .6f);
+              TextView title = text("QUAKE", 60, 0xFFD07A2C); title.setShadowLayer(14, 0, 6, 0xFF000000); title.setLetterSpacing(.25f);
               status = text("", 15, 0xFFA8977F);
               Button pick = button("CARGAR ARCHIVOS PAK"); play = button("ENTRAR AL PORTAL");
               pick.setOnClickListener(v -> {
@@ -143,8 +177,16 @@ jobs:
               });
               play.setOnClickListener(v -> startActivity(new Intent(this, Game.class)));
               Button log = button("VER ERROR"); log.setOnClickListener(v -> showLog());
-              l.addView(title); l.addView(status); l.addView(pick); l.addView(play); Button join = button("UNIRSE POR IP (LAN)"); join.setOnClickListener(v -> joinLan());
-              l.addView(join); l.addView(log); l.addView(text("Tu IP local: " + localIp(), 14, 0xFFA8977F)); setContentView(l); refresh();
+              Button join = button("UNIRSE POR IP (LAN)"); join.setOnClickListener(v -> joinLan());
+              LinearLayout left = new LinearLayout(this); left.setOrientation(1); left.setGravity(Gravity.CENTER);
+              View line = new View(this); line.setBackgroundColor(0xFF8A5A2B);
+              LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(360, 4); ll.setMargins(0, 10, 0, 24);
+              left.addView(title); left.addView(line, ll); left.addView(status); left.addView(text("IP local: " + localIp(), 13, 0xFF8F7E66));
+              LinearLayout right = new LinearLayout(this); right.setOrientation(1); right.setPadding(30, 10, 30, 10);
+              right.addView(play); right.addView(pick); right.addView(join); right.addView(log);
+              LinearLayout row = new LinearLayout(this); row.setBackground(bg); row.setPadding(40, 20, 40, 20);
+              row.addView(left, new LinearLayout.LayoutParams(0, -1, 1.2f)); row.addView(right, new LinearLayout.LayoutParams(0, -1, 1));
+              setContentView(row); refresh();
             }
             String localIp() {
               try {
@@ -230,7 +272,7 @@ jobs:
             // CONFIGURACIÓN
             static final int H = 360; static int W = 640;
             static final float SENS = 1.6f;
-            static final String CFG = "bind w +forward\nbind s +back\nbind a +moveleft\nbind d +moveright\n+mlook\n_windowed_mouse 1\ngamma 0.7\n";
+            static final String CFG = "bind w +forward\nbind s +back\nbind a +moveleft\nbind d +moveright\n+mlook\n_windowed_mouse 1\nbind t messagemode\ngamma 0.7\n";
 
             @Override protected String[] getLibraries() { return new String[]{"SDL2", "main"}; }
             @Override protected String[] getArguments() {
@@ -253,6 +295,9 @@ jobs:
               android.util.DisplayMetrics m = new android.util.DisplayMetrics();
               getWindowManager().getDefaultDisplay().getRealMetrics(m);
               W = (H * Math.max(m.widthPixels, m.heightPixels) / Math.min(m.widthPixels, m.heightPixels)) & ~7;
+              File flag = new File(getFilesDir(), "mp.flag");
+              flag.delete();
+              try { android.system.Os.setenv("QUAKE_MPFLAG", flag.getAbsolutePath(), true); } catch (Exception e) {}
               super.onCreate(b);
               if (android.os.Build.VERSION.SDK_INT >= 28) {
                 WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -273,13 +318,13 @@ jobs:
             @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideBars(); }
 
             static class Pad extends View {
-              final String[] name = {"FUEGO","SALTO","ARMA","ESC","▲","▼","OK","SÍ","","⚙","◀","▶"};
+              final String[] name = {"FUEGO","SALTO","ARMA","ESC","▲","▼","OK","SÍ","","⚙","◀","▶","ABC","CHAT"};
               final int[] code = {KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_SLASH, KeyEvent.KEYCODE_ESCAPE,
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_Y, 0, 0, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT};
-              final float[][] def = {{.88f,.68f},{.75f,.84f},{.91f,.44f},{.06f,.1f},{.62f,.1f},{.70f,.1f},{.78f,.1f},{.86f,.1f},{.15f,.72f},{.18f,.1f},{.70f,.28f},{.78f,.28f}};
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_Y, 0, 0, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, 0, 0};
+              final float[][] def = {{.88f,.68f},{.75f,.84f},{.91f,.44f},{.06f,.1f},{.62f,.1f},{.70f,.1f},{.78f,.1f},{.86f,.1f},{.15f,.72f},{.18f,.1f},{.70f,.28f},{.78f,.28f},{.27f,.1f},{.36f,.1f}};
               final String[] tools = {"TAMAÑO −","TAMAÑO +","OPACIDAD −","OPACIDAD +","REINICIAR","LISTO"};
               static final int STICK = 8, GEAR = 9;
-              final float[] x = new float[12], y = new float[12], sz = new float[12];
+              final float[] x = new float[14], y = new float[14], sz = new float[14];
               float alpha, kx, ky;
               boolean edit; int sel = -1, drag = -1, movePtr = -1;
               final boolean[] held = new boolean[4];
@@ -289,7 +334,19 @@ jobs:
               final Paint p = new Paint(1);
               final android.content.SharedPreferences sp;
 
-              Pad(android.content.Context c) { super(c); sp = c.getSharedPreferences("pad", 0); load(); }
+              boolean mp, chat;
+                final File flag;
+                final Runnable poll = new Runnable() {
+                  @Override public void run() {
+                    boolean on = flag.exists();
+                    if (on != mp) { mp = on; if (!on && chat) { chat = false; kb = false; } invalidate(); }
+                    postDelayed(this, 500);
+                  }
+                };
+                boolean hidden(int i) { return i == 13 && !mp && !edit; }
+                Pad(android.content.Context c) {
+                  super(c); sp = c.getSharedPreferences("pad", 0); flag = new File(c.getFilesDir(), "mp.flag"); load(); post(poll);
+                }
               void load() {
                 alpha = sp.getFloat("alpha", .7f);
                 for (int i = 0; i < name.length; i++) {
@@ -303,7 +360,55 @@ jobs:
               }
               float rad(int i) { return getHeight() * .08f * sz[i] * (i == STICK ? 2 : 1); }
               float dist(int i, float px, float py) { return (float) Math.hypot(px - x[i] * getWidth(), py - y[i] * getHeight()); }
-              void circle(Canvas c, float cx, float cy, float r, int color) { p.setColor(color); p.setAlpha((int) (alpha * 160)); c.drawCircle(cx, cy, r, p); }
+              void circle(Canvas c, float cx, float cy, float r, int color) {
+                int a = (int) (alpha * 230);
+                p.setColor(0xFF000000); p.setAlpha(a);
+                p.setShader(new RadialGradient(cx - r * .3f, cy - r * .35f, r * 1.4f, color, 0xFF120A05, Shader.TileMode.CLAMP));
+                c.drawCircle(cx, cy, r, p); p.setShader(null);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(r * .09f); p.setColor(0xFFB5732F); p.setAlpha(a);
+                c.drawCircle(cx, cy, r * .95f, p);
+                p.setStrokeWidth(r * .03f); p.setColor(0xFFE8C9A0); p.setAlpha(a / 3); c.drawCircle(cx, cy, r * .8f, p);
+                p.setStyle(Paint.Style.FILL);
+              }
+              // Teclado propio
+              boolean kb;
+              final String[][] rows = {"1 2 3 4 5 6 7 8 9 0".split(" "), "q w e r t y u i o p".split(" "), "a s d f g h j k l".split(" "),
+                "z x c v b n m . - _".split(" "), {":", "ESPACIO", "BORRAR", "ENTER", "CERRAR"}};
+              void drawKeys(Canvas c) {
+                float w = getWidth(), h = getHeight(), rh = h * .112f;
+                for (int r = 0; r < rows.length; r++) {
+                  float kw = w * .8f / rows[r].length, top = h * .42f + r * rh;
+                  for (int i = 0; i < rows[r].length; i++) {
+                    float left = w * .1f + i * kw;
+                    p.setColor(0xF0301D0F); c.drawRoundRect(left + 4, top + 4, left + kw - 4, top + rh - 4, 10, 10, p);
+                    label(c, rows[r][i], left + kw / 2, top + rh / 2, rh * .42f, 255);
+                  }
+                }
+              }
+              void send(int k) { SDLActivity.onNativeKeyDown(k); SDLActivity.onNativeKeyUp(k); }
+              void type(float px, float py) {
+                float w = getWidth(), h = getHeight();
+                int r = (int) ((py - h * .42f) / (h * .112f));
+                if (r < 0 || r >= rows.length) return;
+                int i = (int) Math.floor((px - w * .1f) / (w * .8f / rows[r].length));
+                if (i < 0 || i >= rows[r].length) return;
+                String t = rows[r][i];
+                if (t.equals("CERRAR")) { if (chat) send(KeyEvent.KEYCODE_ESCAPE); chat = false; kb = false; }
+                else if (t.equals("ESPACIO")) send(KeyEvent.KEYCODE_SPACE);
+                else if (t.equals("BORRAR")) send(KeyEvent.KEYCODE_DEL);
+                else if (t.equals("ENTER")) { send(KeyEvent.KEYCODE_ENTER); if (chat) { chat = false; kb = false; } }
+                else if (t.equals(":") || t.equals("_")) {
+                  SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_SHIFT_LEFT);
+                  send(t.equals(":") ? KeyEvent.KEYCODE_SEMICOLON : KeyEvent.KEYCODE_MINUS);
+                  SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_SHIFT_LEFT);
+                } else {
+                  char ch = t.charAt(0);
+                  if (ch == '.') send(KeyEvent.KEYCODE_PERIOD);
+                  else if (ch == '-') send(KeyEvent.KEYCODE_MINUS);
+                  else if (Character.isDigit(ch)) send(KeyEvent.KEYCODE_0 + ch - '0');
+                  else send(KeyEvent.KEYCODE_A + ch - 'a');
+                }
+              }
               void label(Canvas c, String s, float cx, float cy, float size, int a) {
                 p.setColor(0xFFE8C9A0); p.setAlpha(a); p.setTextSize(size); c.drawText(s, cx, cy + size * .35f, p);
               }
@@ -311,11 +416,13 @@ jobs:
                 p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
                 int w = getWidth(), h = getHeight();
                 for (int i = 0; i < name.length; i++) {
-                  float cx = x[i] * w, cy = y[i] * h;
-                  circle(c, cx, cy, rad(i), edit && i == sel ? 0xFFE0701F : 0xFF5A3418);
+                  if (hidden(i)) continue;
+                    float cx = x[i] * w, cy = y[i] * h;
+                  circle(c, cx, cy, rad(i), (edit && i == sel) || (i != STICK && code[i] != 0 && owner.indexOfValue(code[i]) >= 0) ? 0xFFE0701F : 0xFF6B4526);
                   label(c, name[i], cx, cy, rad(i) * .45f, (int) (alpha * 255));
                 }
                 circle(c, x[STICK] * w + kx, y[STICK] * h + ky, rad(STICK) * .4f, 0xFFE8C9A0);
+                if (kb && !edit) drawKeys(c);
                 if (!edit) return;
                 for (int i = 0; i < tools.length; i++) {
                   float cx = w * (.2f + .12f * i);
@@ -367,11 +474,15 @@ jobs:
                 int a = e.getActionMasked(), idx = e.getActionIndex(), id = e.getPointerId(idx);
                 float px = e.getX(idx), py = e.getY(idx);
                 if (edit) editTouch(a, e.getX(), e.getY());
+                else if (kb && (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) && py > getHeight() * .42f) type(px, py);
                 else if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
                   int hit = -1;
-                  for (int i = 0; i < name.length; i++) if (i != STICK && dist(i, px, py) < rad(i) * 1.15f) hit = i;
-                  if (hit == GEAR) { releaseAll(); edit = true; }
+                  for (int i = 0; i < name.length; i++) if (i != STICK && !hidden(i) && dist(i, px, py) < rad(i) * 1.15f) hit = i;
+                  if (hit == GEAR) { releaseAll(); kb = false; edit = true; }
+                  else if (hit == 12) { releaseAll(); if (chat) send(KeyEvent.KEYCODE_ESCAPE); chat = false; kb = !kb; }
+                  else if (hit == 13) { releaseAll(); if (!chat) { send(KeyEvent.KEYCODE_T); chat = true; kb = true; } }
                   else if (hit >= 0) {
+                    if (hit == 3 && chat) { chat = false; kb = false; }
                     owner.put(id, code[hit]); SDLActivity.onNativeKeyDown(code[hit]);
                     if (hit < 3) look.put(id, new float[]{px, py});  // mirar mientras se mantiene el botón
                   } else if (movePtr < 0 && dist(STICK, px, py) < rad(STICK) * 1.4f) { movePtr = id; stick(px, py); }
