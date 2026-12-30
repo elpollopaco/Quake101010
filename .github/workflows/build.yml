@@ -358,7 +358,7 @@ jobs:
                   File f = new File(getContext().getFilesDir(), "run.flag");
                   if (on) try { f.createNewFile(); } catch (IOException e) {} else f.delete();
                 }
-                final File flag;
+                File flag;
                 final Runnable poll = new Runnable() {
                   @Override public void run() {
                     boolean on = flag.exists();
@@ -444,7 +444,7 @@ jobs:
                   if (hidden(i)) continue;
                     if (i == 14) name[i] = run ? "CORRE" : "CAMINA";
                     float cx = x[i] * w, cy = y[i] * h;
-                  circle(c, cx, cy, rad(i), i == 14 && !edit ? (run ? 0xFFE0701F : 0xFF6B4526) : (edit && i == sel) || (i != STICK && code[i] != 0 && owner.indexOfValue(code[i]) >= 0) ? 0xFFE0701F : 0xFF6B4526));
+                  circle(c, cx, cy, rad(i), i == 14 && !edit ? (run ? 0xFFE0701F : 0xFF6B4526) : (edit && i == sel) || (i != STICK && code[i] != 0 && owner.indexOfValue(code[i]) >= 0) ? 0xFFE0701F : 0xFF6B4526);
                   label(c, name[i], cx, cy, rad(i) * .45f, (int) (alpha * 255));
                 }
                 circle(c, x[STICK] * w + kx, y[STICK] * h + ky, rad(STICK) * .4f, 0xFFE8C9A0);
