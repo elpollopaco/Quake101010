@@ -48,6 +48,10 @@ jobs:
           chmod +x tools/cc
 
           SDLINC=$PWD/SDL2-$SDL_VER/include
+          # Estirar la imagen del juego a toda la pantalla
+          VID=tyrquake-$TYR_VER/common/vid_sdl.c
+          sed -i 's/\(SDL_RenderCopy([^;]*,\)[[:space:]]*&dst_rect)/\1 NULL)/' $VID
+          grep -q 'SDL_RenderCopy([^;]*NULL)' $VID || { echo "No se pudo parchear el escalado"; grep -n -B3 -A3 SDL_Render $VID; exit 1; }
           make -C tyrquake-$TYR_VER bin/tyr-quake -j4 V=1 CC=$PWD/tools/cc STRIP= \
             DEBUG=N OPTIMIZED_CFLAGS=Y USE_X86_ASM=N USE_SDL=Y \
             VID_TARGET=sdl IN_TARGET=sdl SND_TARGET=sdl CD_TARGET=null \
@@ -218,7 +222,6 @@ jobs:
               getWindowManager().getDefaultDisplay().getRealMetrics(m);
               W = (H * Math.max(m.widthPixels, m.heightPixels) / Math.min(m.widthPixels, m.heightPixels)) & ~7;
               super.onCreate(b);
-              if (mSurface != null) mSurface.getHolder().setFixedSize(W, H);
               if (android.os.Build.VERSION.SDK_INT >= 28) {
                 WindowManager.LayoutParams lp = getWindow().getAttributes();
                 lp.layoutInDisplayCutoutMode = 1; getWindow().setAttributes(lp);
@@ -240,8 +243,8 @@ jobs:
               final Object[][] keys = {
                 {"FUEGO", .88f, .68f, KeyEvent.KEYCODE_CTRL_LEFT}, {"SALTO", .75f, .84f, KeyEvent.KEYCODE_SPACE},
                 {"ARMA", .91f, .44f, KeyEvent.KEYCODE_SLASH}, {"ESC", .06f, .1f, KeyEvent.KEYCODE_ESCAPE},
-                {"▲", .70f, .1f, KeyEvent.KEYCODE_DPAD_UP}, {"▼", .78f, .1f, KeyEvent.KEYCODE_DPAD_DOWN},
-                {"OK", .86f, .1f, KeyEvent.KEYCODE_ENTER}, {"SÍ", .94f, .1f, KeyEvent.KEYCODE_Y}};
+                {"▲", .62f, .1f, KeyEvent.KEYCODE_DPAD_UP}, {"▼", .70f, .1f, KeyEvent.KEYCODE_DPAD_DOWN},
+                {"OK", .78f, .1f, KeyEvent.KEYCODE_ENTER}, {"SÍ", .86f, .1f, KeyEvent.KEYCODE_Y}};
               final int[] move = {KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_D};
               final boolean[] held = new boolean[4];
               final android.util.SparseIntArray owner = new android.util.SparseIntArray();
