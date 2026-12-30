@@ -93,6 +93,9 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-feature android:glEsVersion="0x00020000"/>
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+            <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
             <application android:label="Quake" android:icon="@drawable/icon" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
               <activity android:name=".Launcher" android:exported="true" android:screenOrientation="sensorLandscape">
                 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
@@ -140,7 +143,28 @@ jobs:
               });
               play.setOnClickListener(v -> startActivity(new Intent(this, Game.class)));
               Button log = button("VER ERROR"); log.setOnClickListener(v -> showLog());
-              l.addView(title); l.addView(status); l.addView(pick); l.addView(play); l.addView(log); setContentView(l); refresh();
+              l.addView(title); l.addView(status); l.addView(pick); l.addView(play); Button join = button("UNIRSE POR IP (LAN)"); join.setOnClickListener(v -> joinLan());
+              l.addView(join); l.addView(log); l.addView(text("Tu IP local: " + localIp(), 14, 0xFFA8977F)); setContentView(l); refresh();
+            }
+            String localIp() {
+              try {
+                for (java.net.NetworkInterface n : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces()))
+                  if (n.getName().startsWith("wlan") || n.getName().startsWith("ap") || n.getName().startsWith("swlan"))
+                    for (java.net.InetAddress a : java.util.Collections.list(n.getInetAddresses()))
+                      if (a instanceof java.net.Inet4Address && a.isSiteLocalAddress()) return a.getHostAddress();
+              } catch (Exception e) {}
+              return "sin Wi-Fi";
+            }
+            void joinLan() {
+              if (!play.isEnabled()) { Toast.makeText(this, "Primero carga los PAK", 1).show(); return; }
+              EditText in = new EditText(this); in.setHint("192.168.0.10"); in.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+              new android.app.AlertDialog.Builder(this).setTitle("IP del anfitrión").setView(in).setNegativeButton("Cancelar", null)
+                .setPositiveButton("Unirse", (d, w) -> {
+                  String ip = in.getText().toString().trim();
+                  if (ip.matches("(10(\\.\\d{1,3}){3}|192\\.168(\\.\\d{1,3}){2}|172\\.(1[6-9]|2\\d|3[01])(\\.\\d{1,3}){2})"))
+                    startActivity(new Intent(this, Game.class).putExtra("ip", ip));
+                  else Toast.makeText(this, "Solo se permiten IP de red local", 1).show();
+                }).show();
             }
             void showLog() {
               StringBuilder s = new StringBuilder("== MOTOR ==\n");
@@ -210,7 +234,12 @@ jobs:
 
             @Override protected String[] getLibraries() { return new String[]{"SDL2", "main"}; }
             @Override protected String[] getArguments() {
-              return new String[]{"-basedir", getFilesDir().getAbsolutePath(), "-window", "-width", String.valueOf(W), "-height", String.valueOf(H)};
+              String ip = getIntent().getStringExtra("ip");
+              String[] args = new String[]{"-basedir", getFilesDir().getAbsolutePath(), "-window", "-width", String.valueOf(W), "-height", String.valueOf(H)};
+              if (ip == null) return args;
+              String[] full = java.util.Arrays.copyOf(args, args.length + 2);
+              full[args.length] = "+connect"; full[args.length + 1] = ip;
+              return full;
             }
             @Override protected void onCreate(Bundle b) {
               try (FileWriter w = new FileWriter(new File(getFilesDir(), "id1/autoexec.cfg"))) { w.write(CFG); } catch (IOException e) {}
@@ -230,6 +259,8 @@ jobs:
                 lp.layoutInDisplayCutoutMode = 1; getWindow().setAttributes(lp);
               }
               getWindow().getDecorView().setOnSystemUiVisibilityChangeListener(v -> hideBars());
+              android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+              if (wm != null) wm.createMulticastLock("quake").acquire();  // recibir búsquedas LAN
               if (mLayout != null) mLayout.addView(new Pad(this), new ViewGroup.LayoutParams(-1, -1));
             }
 
@@ -242,13 +273,13 @@ jobs:
             @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideBars(); }
 
             static class Pad extends View {
-              final String[] name = {"FUEGO","SALTO","ARMA","ESC","▲","▼","OK","SÍ","","⚙"};
+              final String[] name = {"FUEGO","SALTO","ARMA","ESC","▲","▼","OK","SÍ","","⚙","◀","▶"};
               final int[] code = {KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_SLASH, KeyEvent.KEYCODE_ESCAPE,
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_Y, 0, 0};
-              final float[][] def = {{.88f,.68f},{.75f,.84f},{.91f,.44f},{.06f,.1f},{.62f,.1f},{.70f,.1f},{.78f,.1f},{.86f,.1f},{.15f,.72f},{.18f,.1f}};
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_Y, 0, 0, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT};
+              final float[][] def = {{.88f,.68f},{.75f,.84f},{.91f,.44f},{.06f,.1f},{.62f,.1f},{.70f,.1f},{.78f,.1f},{.86f,.1f},{.15f,.72f},{.18f,.1f},{.70f,.28f},{.78f,.28f}};
               final String[] tools = {"TAMAÑO −","TAMAÑO +","OPACIDAD −","OPACIDAD +","REINICIAR","LISTO"};
               static final int STICK = 8, GEAR = 9;
-              final float[] x = new float[10], y = new float[10], sz = new float[10];
+              final float[] x = new float[12], y = new float[12], sz = new float[12];
               float alpha, kx, ky;
               boolean edit; int sel = -1, drag = -1, movePtr = -1;
               final boolean[] held = new boolean[4];
@@ -261,13 +292,13 @@ jobs:
               Pad(android.content.Context c) { super(c); sp = c.getSharedPreferences("pad", 0); load(); }
               void load() {
                 alpha = sp.getFloat("alpha", .7f);
-                for (int i = 0; i < 10; i++) {
+                for (int i = 0; i < name.length; i++) {
                   x[i] = sp.getFloat("x" + i, def[i][0]); y[i] = sp.getFloat("y" + i, def[i][1]); sz[i] = sp.getFloat("s" + i, 1f);
                 }
               }
               void save() {
                 android.content.SharedPreferences.Editor e = sp.edit().putFloat("alpha", alpha);
-                for (int i = 0; i < 10; i++) e.putFloat("x" + i, x[i]).putFloat("y" + i, y[i]).putFloat("s" + i, sz[i]);
+                for (int i = 0; i < name.length; i++) e.putFloat("x" + i, x[i]).putFloat("y" + i, y[i]).putFloat("s" + i, sz[i]);
                 e.apply();
               }
               float rad(int i) { return getHeight() * .08f * sz[i] * (i == STICK ? 2 : 1); }
@@ -279,7 +310,7 @@ jobs:
               @Override protected void onDraw(Canvas c) {
                 p.setTextAlign(Paint.Align.CENTER); p.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
                 int w = getWidth(), h = getHeight();
-                for (int i = 0; i < 10; i++) {
+                for (int i = 0; i < name.length; i++) {
                   float cx = x[i] * w, cy = y[i] * h;
                   circle(c, cx, cy, rad(i), edit && i == sel ? 0xFFE0701F : 0xFF5A3418);
                   label(c, name[i], cx, cy, rad(i) * .45f, (int) (alpha * 255));
@@ -320,14 +351,14 @@ jobs:
                   drag = -1;
                   for (int i = 0; i < tools.length; i++)
                     if (Math.abs(px - w * (.2f + .12f * i)) < w * .055f && Math.abs(py - h * .5f) < h * .07f) {
-                      if (i < 2) for (int j = 0; j < 10; j++) { if (sel < 0 || sel == j) sz[j] = Math.max(.6f, Math.min(2f, sz[j] + (i == 0 ? -.1f : .1f))); }
+                      if (i < 2) for (int j = 0; j < name.length; j++) { if (sel < 0 || sel == j) sz[j] = Math.max(.6f, Math.min(2f, sz[j] + (i == 0 ? -.1f : .1f))); }
                       else if (i < 4) alpha = Math.max(.2f, Math.min(1f, alpha + (i == 2 ? -.1f : .1f)));
                       else if (i == 4) { sp.edit().clear().apply(); load(); sel = -1; }
                       else { edit = false; sel = -1; }
                       save(); return;
                     }
                   sel = -1;
-                  for (int i = 0; i < 10; i++) if (dist(i, px, py) < rad(i)) sel = drag = i;
+                  for (int i = 0; i < name.length; i++) if (dist(i, px, py) < rad(i)) sel = drag = i;
                 } else if (a == MotionEvent.ACTION_MOVE && drag >= 0) {
                   x[drag] = Math.max(.03f, Math.min(.97f, px / w)); y[drag] = Math.max(.07f, Math.min(.93f, py / h));
                 } else if (a == MotionEvent.ACTION_UP) { drag = -1; save(); }
@@ -338,7 +369,7 @@ jobs:
                 if (edit) editTouch(a, e.getX(), e.getY());
                 else if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
                   int hit = -1;
-                  for (int i = 0; i < 10; i++) if (i != STICK && dist(i, px, py) < rad(i) * 1.15f) hit = i;
+                  for (int i = 0; i < name.length; i++) if (i != STICK && dist(i, px, py) < rad(i) * 1.15f) hit = i;
                   if (hit == GEAR) { releaseAll(); edit = true; }
                   else if (hit >= 0) {
                     owner.put(id, code[hit]); SDLActivity.onNativeKeyDown(code[hit]);
