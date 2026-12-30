@@ -45,7 +45,7 @@ jobs:
             esac
             args+=("\$a")
           done
-          if [ \$obj = 1 ] && [ \$comp = 0 ]; then args+=(-shared -L$JNI -lSDL2 -llog -lm); fi
+          if [ \$obj = 1 ] && [ \$comp = 0 ]; then args+=(-shared -Wl,--no-undefined -L$JNI -lSDL2 -llog -lm); fi
           exec $CLANG -fPIC -Dmain=SDL_main -Wno-error -Wno-implicit-function-declaration "\${args[@]}"
           EOF
           chmod +x tools/cc
@@ -69,9 +69,8 @@ jobs:
               else remove(path);
           }
           """
-          end = list(re.finditer(r'^#include.*\n', s, re.M))[-1].end()
-          s = s[:end] + helper + s[end:]
-          s, n = re.subn(r'(\bVID_Update\s*\(vrect_t\s*\*\s*rects\)\s*\{)', r'\1\n    MP_Flag();', s)
+          s, n = re.subn(r'^(void\s+VID_Update\s*\(vrect_t\s*\*\s*rects\)\s*\{)',
+                         lambda m: helper + '\n' + m.group(1) + '\n    MP_Flag();', s, flags=re.M)
           assert n == 1, 'No se pudo parchear el chat'
           open(f, 'w', encoding='latin-1').write(s)
           PY
