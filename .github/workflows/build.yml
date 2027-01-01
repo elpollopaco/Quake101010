@@ -92,6 +92,10 @@ jobs:
           VID=tyrquake-$TYR_VER/common/vid_sdl.c
           sed -i 's/\(SDL_RenderCopy([^;]*,\)[[:space:]]*&dst_rect)/\1 NULL)/' $VID
           grep -q 'SDL_RenderCopy([^;]*NULL)' $VID || { echo "No se pudo parchear el escalado"; grep -n -B3 -A3 SDL_Render $VID; exit 1; }
+          NET=tyrquake-$TYR_VER/NQ/net_udp.c
+          sed -i 's/\(broadcastaddr\.ip\.l *= *\)INADDR_BROADCAST;/\1getenv("QUAKE_BCAST") ? inet_addr(getenv("QUAKE_BCAST")) : INADDR_BROADCAST;/' $NET
+          grep -q 'QUAKE_BCAST' $NET || { echo "No se pudo parchear la red"; grep -n -i broadcast $NET; exit 1; }
+          sed -i '1i #include <stdlib.h>' $NET
           make -C tyrquake-$TYR_VER bin/tyr-quake -j4 V=1 CC=$PWD/tools/cc STRIP= \
             DEBUG=N OPTIMIZED_CFLAGS=Y USE_X86_ASM=N USE_SDL=Y \
             VID_TARGET=sdl IN_TARGET=sdl SND_TARGET=sdl CD_TARGET=null \
@@ -288,9 +292,24 @@ jobs:
             static final String CFG = "bind w +forward\nbind s +back\nbind a +moveleft\nbind d +moveright\n+mlook\n_windowed_mouse 1\nbind t messagemode\ngamma 0.7\n";
 
             @Override protected String[] getLibraries() { return new String[]{"SDL2", "main"}; }
+            static String[] lan() {
+              try {
+                for (java.net.NetworkInterface n : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces()))
+                  if (n.getName().startsWith("wlan") || n.getName().startsWith("ap") || n.getName().startsWith("swlan"))
+                    for (java.net.InterfaceAddress a : n.getInterfaceAddresses())
+                      if (a.getAddress() instanceof java.net.Inet4Address && a.getBroadcast() != null)
+                        return new String[]{a.getAddress().getHostAddress(), a.getBroadcast().getHostAddress()};
+              } catch (Exception e) {}
+              return null;
+            }
             @Override protected String[] getArguments() {
               String ip = getIntent().getStringExtra("ip");
               String[] args = new String[]{"-basedir", getFilesDir().getAbsolutePath(), "-window", "-width", String.valueOf(W), "-height", String.valueOf(H)};
+              String[] net = lan();
+              if (net != null) {
+                args = java.util.Arrays.copyOf(args, args.length + 2);
+                args[args.length - 2] = "-localip"; args[args.length - 1] = net[0];
+              }
               if (ip == null) return args;
               String[] full = java.util.Arrays.copyOf(args, args.length + 2);
               full[args.length] = "+connect"; full[args.length + 1] = ip;
@@ -312,6 +331,8 @@ jobs:
               flag.delete();
               new File(getFilesDir(), "alw.flag").delete();
               try {
+                String[] net = lan();
+                if (net != null) android.system.Os.setenv("QUAKE_BCAST", net[1], true);
                 android.system.Os.setenv("QUAKE_MPFLAG", flag.getAbsolutePath(), true);
                 android.system.Os.setenv("QUAKE_RUNFLAG", new File(getFilesDir(), "run.flag").getAbsolutePath(), true);
                 android.system.Os.setenv("QUAKE_ALWFLAG", new File(getFilesDir(), "alw.flag").getAbsolutePath(), true);
